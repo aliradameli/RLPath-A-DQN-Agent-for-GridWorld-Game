@@ -16,7 +16,8 @@ def main():
                 running = False
 
             game.handle_input(event)
-
+        x , y = game.get_position()
+        
         game.render()
         game.clock.tick(60)
 
