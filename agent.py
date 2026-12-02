@@ -1,23 +1,17 @@
 
-from enum import Enum
 from typing import TypeAlias
 
 import numpy as np
 import torch
 import torch.nn as nn
 
+import torch.nn.functional as F
 from collections import deque
 import random
+from grid_world import Direction
 
 
 State: TypeAlias = tuple[int, int]
-
-
-class Action(Enum):
-    UP = (0, -1)
-    DOWN = (0, 1)
-    LEFT = (-1, 0)
-    RIGHT = (1, 0)
 
 
 def encode_state(state: State) -> np.ndarray:
@@ -83,8 +77,15 @@ class ReplayBuffer:
 class DQNAgent:
     def __init__(self):
         self.q_network = QNetwork()
+        self.target_network = QNetwork()
+        self.update_target_network()
+        self.target_network.eval()
         self.replay_buffer = ReplayBuffer()
-        self.actions = list(Action)
+        self.actions = list(Direction)
+        self.optimizer = torch.optim.Adam(
+        self.q_network.parameters(),
+        lr=0.001
+)
 
     def select_action(self, state, epsilon):
         # Exploration: choose a random action
@@ -102,3 +103,50 @@ class DQNAgent:
 
         action_index = int(torch.argmax(q_values, dim=1).item())
         return self.actions[action_index]
+    def update_target_network(self):
+        self.target_network.load_state_dict(self.q_network.state_dict())
+    
+    def learn(self, batch_size=32, gamma=0.99):
+        if len(self.replay_buffer) < batch_size:
+            return None
+
+        batch = self.replay_buffer.sample(batch_size)
+
+        states, actions, rewards, next_states, terminated, truncated = zip(*batch)
+
+        states = torch.tensor(
+            np.array([encode_state(s) for s in states]),
+            dtype=torch.float32
+        )
+
+        actions = torch.tensor(
+            [self.actions.index(a) for a in actions],
+            dtype=torch.int64
+        ).unsqueeze(1)
+
+        rewards = torch.tensor(rewards, dtype=torch.float32)
+
+        next_states = torch.tensor(
+            np.array([encode_state(s) for s in next_states]),
+            dtype=torch.float32
+        )
+
+        terminated = torch.tensor(terminated, dtype=torch.float32)
+
+        # Q(s, a): مقدار Q برای اکشنی که واقعاً انتخاب شده
+        predicted_q = self.q_network(states).gather(1, actions).squeeze(1)
+
+        # مقدار بهترین اکشن در حالت بعدی
+        with torch.no_grad():
+            next_q = self.target_network(next_states).max(dim=1).values
+            
+        # اگر به هدف رسیده‌ایم، مقدار آینده نباید وارد هدف شود
+        target_q = rewards + gamma * (1.0 - terminated) * next_q
+
+        loss = F.mse_loss(predicted_q, target_q)
+
+        self.optimizer.zero_grad()
+        loss.backward()
+        self.optimizer.step()
+
+        return loss.item()
